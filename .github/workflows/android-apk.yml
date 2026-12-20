@@ -4,6 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [ "main", "master" ]
+    paths-ignore: [ "update.zip" ]
 
 permissions:
   contents: read
@@ -24,21 +25,12 @@ jobs:
 
       - name: Install Android SDK
         uses: android-actions/setup-android@v3
-        with:
-          packages: 'platform-tools'
-        
-    
 
       - name: Install Android build tools
         run: |
-          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
           echo "ANDROID_HOME=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
-        
-          
-          
-    
-
 
       - name: Install Godot
         uses: chickensoft-games/setup-godot@v2
@@ -55,32 +47,35 @@ jobs:
           unzip -q /tmp/godot_templates.tpz -d /tmp/godot_templates
           cp -a /tmp/godot_templates/templates/. "$HOME/.local/share/godot/export_templates/4.4.1.stable/"
 
-      - name: Configure Godot Android export
+      - name: Configure Android debug signing
         run: |
-          mkdir -p "$HOME/.config/godot" "$HOME/.android"
-          keytool -genkeypair -v \
-            -keystore "$HOME/.android/debug.keystore" \
-            -storepass android \
-            -alias androiddebugkey \
-            -keypass android \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -dname "CN=Android Debug,O=Android,C=US"
+          keytool -genkeypair -v -keystore "$HOME/debug.keystore" -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          mkdir -p "$HOME/.config/godot"
+          for f in editor_settings-4.tres editor_settings-4.4.tres; do
+            {
+              echo '[gd_resource type="EditorSettings" format=3]'
+              echo ''
+              echo '[resource]'
+              echo "export/android/android_sdk_path = \"$ANDROID_SDK_ROOT\""
+              echo "export/android/java_sdk_path = \"$JAVA_HOME\""
+              echo "export/android/debug_keystore = \"$HOME/debug.keystore\""
+              echo 'export/android/debug_keystore_user = "androiddebugkey"'
+              echo 'export/android/debug_keystore_pass = "android"'
+            } > "$HOME/.config/godot/$f"
+          done
 
-          cat > "$HOME/.config/godot/editor_settings-4.tres" <<EOF
-          [godot_resource type="EditorSettings" format=3]
-          [resource]
-          export/android/android_sdk_path = "/usr/local/lib/android/sdk"
-          export/android/java_sdk_path = "$JAVA_HOME"
-          export/android/debug_keystore = "$HOME/.android/debug.keystore"
-          export/android/debug_keystore_user = "androiddebugkey"
-          export/android/debug_keystore_pass = "android"
-          EOF
       - name: Import project
         run: godot --headless --editor --path . --quit
+
       - name: Export debug APK
         run: |
           mkdir -p build
-          godot --headless --path . --export-debug "Android" build/StreamerRoomCleanup-debug.apk
+          for i in 1 2 3; do
+            godot --headless --path . --export-debug "Android" build/StreamerRoomCleanup-debug.apk && break
+            echo "Export attempt $i failed, retrying..."
+            sleep 5
+          done
+          test -f build/StreamerRoomCleanup-debug.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
