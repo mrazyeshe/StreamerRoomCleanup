@@ -66,17 +66,73 @@ jobs:
             } > "$HOME/.config/godot/$f"
           done
 
+      - name: Reset export preset to known-good
+        run: |
+          cat > export_presets.cfg <<'EOF'
+          [preset.0]
+
+          name="Android"
+          platform="Android"
+          runnable=true
+          advanced_options=false
+          dedicated_server=false
+          custom_features=""
+          export_filter="all_resources"
+          include_filter=""
+          exclude_filter=""
+          export_path="build/StreamerRoomCleanup-debug.apk"
+          patches=PackedStringArray()
+          encryption_include_filters=""
+          encryption_exclude_filters=""
+          seed=0
+          encrypt_pck=false
+          encrypt_directory=false
+
+          [preset.0.options]
+
+          custom_template/debug=""
+          custom_template/release=""
+          gradle_build/use_gradle_build=false
+          gradle_build/gradle_build_directory=""
+          gradle_build/android_source_template=""
+          architectures/armeabi-v7a=false
+          architectures/arm64-v8a=true
+          architectures/x86=false
+          architectures/x86_64=false
+          version/code=1
+          version/name="0.2"
+          package/unique_name="com.mrazyeshe.streamerroomcleanup"
+          package/name="Streamer Room Cleanup"
+          package/signed=true
+          screen/immersive_mode=true
+          screen/edge_to_edge=false
+          screen/orientation=0
+          graphics/opengl_debug=false
+          xr_features/xr_mode=0
+          EOF
+
+      - name: Show config (diagnostics)
+        run: |
+          echo "---- project.godot"; cat project.godot
+          echo "---- templates"; ls "$HOME/.local/share/godot/export_templates/4.4.1.stable" | head -30
+          echo "---- godot settings"; ls -la "$HOME/.config/godot"; cat "$HOME/.config/godot/editor_settings-4.4.tres"
+          echo "---- sdk"; ls "$ANDROID_SDK_ROOT" "$ANDROID_SDK_ROOT/build-tools" "$ANDROID_SDK_ROOT/platform-tools" "$ANDROID_SDK_ROOT/cmdline-tools" | head -60
+          echo "---- java"; echo "$JAVA_HOME"; ls "$JAVA_HOME" | head
+
       - name: Import project
         run: godot --headless --editor --path . --quit
 
       - name: Export debug APK
         run: |
           mkdir -p build
-          for i in 1 2 3; do
-            godot --headless --path . --export-debug "Android" build/StreamerRoomCleanup-debug.apk && break
-            echo "Export attempt $i failed, retrying..."
-            sleep 5
-          done
+          export_apk() {
+            godot --headless --path . --export-debug "Android" build/StreamerRoomCleanup-debug.apk
+          }
+          if export_apk; then exit 0; fi
+          echo "::warning::Export failed. Retrying with ETC2/ASTC import enabled."
+          sed -i 's|^\[rendering\]|[rendering]\n\ntextures/vram_compression/import_etc2_astc=true|' project.godot
+          godot --headless --editor --path . --quit || true
+          export_apk
           test -f build/StreamerRoomCleanup-debug.apk
 
       - name: Upload APK artifact
