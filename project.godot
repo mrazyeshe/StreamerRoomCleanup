@@ -1,27 +1,49 @@
-; Streamer Room Cleanup — prototype 0.1
+; Streamer Room Cleanup - stage 1 (v0.2)
 config_version=5
 
 [application]
+
 config/name="Streamer Room Cleanup"
 run/main_scene="res://scenes/main.tscn"
 config/features=PackedStringArray("4.4", "GL Compatibility")
-config/description="A first-person streamer room cleanup prototype."
+config/description="A first-person streamer room cleanup simulator."
+
+[autoload]
+
+GameState="*res://scripts/core/game_state.gd"
+Sfx="*res://scripts/core/sfx.gd"
 
 [display]
+
 window/size/viewport_width=1280
 window/size/viewport_height=720
 window/size/window_width_override=1280
 window/size/window_height_override=720
 window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+window/handheld/orientation=0
+
+[input_devices]
+
+pointing/emulate_mouse_from_touch=false
+
+[layer_names]
+
+3d_physics/layer_1="world"
+3d_physics/layer_2="trash"
+3d_physics/layer_3="dust"
+3d_physics/layer_4="interact"
+3d_physics/layer_5="player"
 
 [rendering]
+
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
-textures/vram_compression/import_etc2_astc=true
 textures/default_filters/use_nearest_mipmap_filter=false
 environment/defaults/default_clear_color=Color(0.025, 0.03, 0.055, 1)
 
 [input]
+
 move_forward={
 "deadzone": 0.2,
 "events": [Object(InputEventKey,"physical_keycode":87), Object(InputEventKey,"physical_keycode":4194320)]
