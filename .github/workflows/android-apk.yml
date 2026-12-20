@@ -55,8 +55,6 @@ jobs:
           unzip -q /tmp/godot_templates.tpz -d /tmp/godot_templates
           cp -a /tmp/godot_templates/templates/. "$HOME/.local/share/godot/export_templates/4.4.1.stable/"
 
-      - name: Import project
-        run: godot --headless --editor --path . --quit
       - name: Configure Godot Android export
         run: |
           mkdir -p "$HOME/.config/godot" "$HOME/.android"
@@ -77,6 +75,8 @@ jobs:
           export/android/debug_keystore_user = "androiddebugkey"
           export/android/debug_keystore_pass = "android"
           EOF
+      - name: Import project
+        run: godot --headless --editor --path . --quit
       - name: Export debug APK
         run: |
           mkdir -p build
