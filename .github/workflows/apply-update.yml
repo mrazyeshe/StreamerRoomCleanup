@@ -1,0 +1,81 @@
+name: Apply update.zip
+
+on:
+  push:
+    branches: [ "main", "master" ]
+    paths: [ "update.zip" ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  apply:
+    name: Unpack update.zip, smoke test, start APK build
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Unpack update.zip
+        run: |
+          test -f update.zip
+          rm -rf /tmp/upd
+          mkdir /tmp/upd
+          unzip -q update.zip -d /tmp/upd
+          SRC=/tmp/upd
+          if [ "$(ls -A /tmp/upd | wc -l)" = "1" ] && [ -d "/tmp/upd/$(ls -A /tmp/upd)" ]; then
+            SRC="/tmp/upd/$(ls -A /tmp/upd)"
+          fi
+          test -f "$SRC/project.godot"
+          rm -rf "$SRC/.github"
+          rm -rf scripts scenes audio
+          cp -a "$SRC"/. "$GITHUB_WORKSPACE"/
+          rm -f update.zip
+          ls -la
+
+      - name: Install Godot
+        uses: chickensoft-games/setup-godot@v2
+        with:
+          version: 4.4.1
+          use-dotnet: false
+
+      - name: Import project
+        continue-on-error: true
+        run: godot --headless --editor --path . --quit
+
+      - name: Smoke test (game logic, headless)
+        continue-on-error: true
+        run: |
+          mkdir -p /tmp/out
+          godot --headless --path . --quit-after 900 -- --smoke 2>&1 | tee /tmp/out/smoke.log
+          echo "### Smoke test" >> "$GITHUB_STEP_SUMMARY"
+          if grep -q "SMOKE_OK" /tmp/out/smoke.log && ! grep -qE "SCRIPT ERROR|Parse Error" /tmp/out/smoke.log; then
+            echo "PASSED" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "FAILED - see log below" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          grep -E "SMOKE_|SCRIPT ERROR|Parse Error|ERROR" /tmp/out/smoke.log | head -n 40 >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Upload smoke log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-log
+          path: /tmp/out/smoke.log
+          if-no-files-found: ignore
+
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Apply update.zip" || echo "nothing to commit"
+          git push
+
+      - name: Start APK build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run android-apk.yml --ref "${{ github.ref_name }}"
