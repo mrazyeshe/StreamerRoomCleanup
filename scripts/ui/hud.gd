@@ -21,6 +21,10 @@ var tool_kind: int = 0
 var target_kind: String = ""
 var prompt_text: String = ""
 var shop_open: bool = false
+var hint_on: bool = false
+var hint_angle: float = 0.0
+var hint_dist: float = 0.0
+var hint_label: String = ""
 
 var s_money: int = 0
 var s_level: int = 1
@@ -289,6 +293,15 @@ func _draw() -> void:
 	_panel(_shop_button_rect(), Color(0.15, 0.45, 0.85, 0.85))
 	var sr: Rect2 = _shop_button_rect()
 	_text(Vector2(sr.position.x, sr.position.y + 31.0), "МАГАЗИН", 22, white, HORIZONTAL_ALIGNMENT_CENTER, sr.size.x)
+
+	# стрелка к последним предметам
+	if hint_on:
+		var hc: Vector2 = Vector2(s.x * 0.5, 165.0)
+		var pts: PackedVector2Array = PackedVector2Array([Vector2(0, -26), Vector2(18, 14), Vector2(0, 6), Vector2(-18, 14)])
+		for i in pts.size():
+			pts[i] = hc + pts[i].rotated(hint_angle)
+		draw_colored_polygon(pts, Color(1.0, 0.85, 0.25, 0.95))
+		_text(hc + Vector2(-90.0, 52.0), "%s  (%.1f м)" % [hint_label, hint_dist], 18, Color(1.0, 0.95, 0.6), HORIZONTAL_ALIGNMENT_CENTER, 180.0)
 
 	# подсказка цели
 	if prompt_text != "":

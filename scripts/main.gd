@@ -13,6 +13,7 @@ const ROOM_BONUS_MONEY := 150
 const ROOM_BONUS_XP := 60
 const MASK_ALL := 15
 const MASK_DUST := 4
+const HINT_THRESHOLD := 6
 const VAC_TYPES: Array = ["crumbs", "napkin", "fries", "sock", "chips"]
 
 var room
@@ -136,6 +137,7 @@ func _physics_process(delta: float) -> void:
 	player.move_input = Vector2.ZERO if blocked else hud.move_vec
 	player.speed_mult = GameState.walk_mult()
 	_update_target()
+	_update_hint()
 	var wiping: bool = false
 	var holding: bool = hud.looking or (not OS.has_feature("android") and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT))
 	if tool_kind != 0 and not blocked and holding:
@@ -189,6 +191,33 @@ func _update_target() -> void:
 	hud.prompt_text = prompt
 	hud.action_text = action
 	hud.tool_kind = tool_kind
+
+
+## Когда осталось мало работы, показываем стрелку к ближайшему мусору или пыли.
+func _update_hint() -> void:
+	var trash: Array = get_tree().get_nodes_in_group("trash")
+	var dust_left: Array = []
+	for s in room.dust_surfaces:
+		if not s.done:
+			dust_left.append(s)
+	var total_left: int = trash.size() + dust_left.size()
+	if room_done or total_left == 0 or total_left > HINT_THRESHOLD or hud.shop_open:
+		hud.hint_on = false
+		return
+	var from: Vector3 = player.global_position
+	var best: Vector3 = Vector3.ZERO
+	var best_d: float = 99999.0
+	var pool: Array = trash if trash.size() > 0 else dust_left
+	for n in pool:
+		var d: float = from.distance_to(n.global_position)
+		if d < best_d:
+			best_d = d
+			best = n.global_position
+	var local: Vector3 = player.global_transform.basis.inverse() * (best - from)
+	hud.hint_on = true
+	hud.hint_angle = atan2(local.x, -local.z)
+	hud.hint_dist = best_d
+	hud.hint_label = "Мусор: %d" % trash.size() if trash.size() > 0 else "Пыль: %d" % dust_left.size()
 
 
 func _do_wipe(radius: float, strength: float) -> bool:
