@@ -1,27 +1,25 @@
 extends Node3D
 ## Главный скрипт: собирает комнату, игрока и интерфейс и ведёт игровой цикл
-## «подобрал мусор -> сдал -> протёр пыль -> получил деньги и опыт».
+## «подобрал мусор (2 руки + сумка) -> сдал -> протёр пыль -> получил деньги -> купил улучшения».
 
 const RoomBuilderScript = preload("res://scripts/world/room_builder.gd")
 const PlayerScript = preload("res://scripts/player/player.gd")
 const HudScript = preload("res://scripts/ui/hud.gd")
 
-const INTERACT_RANGE := 2.6
 const WIPE_RANGE := 2.2
-const WIPE_RADIUS := 0.13
-const WIPE_STRENGTH := 0.28
 const LOOK_SENSITIVITY := 0.0042
 const MOUSE_SENSITIVITY := 0.003
 const ROOM_BONUS_MONEY := 150
 const ROOM_BONUS_XP := 60
 const MASK_ALL := 15
 const MASK_DUST := 4
+const VAC_TYPES: Array = ["crumbs", "napkin", "fries", "sock", "chips"]
 
 var room
 var player
 var hud
 var puff: CPUParticles3D
-var rag_equipped: bool = false
+var tool_kind: int = 0
 var room_done: bool = false
 var smoke: bool = false
 var session_time: float = 0.0
@@ -30,18 +28,19 @@ var dust_cleaned: int = 0
 var _last_surface = null
 var _last_point: Vector3 = Vector3.ZERO
 var _swish_timer: float = 0.0
+var _vac_timer: float = 0.0
 
 
 func _ready() -> void:
 	smoke = OS.get_cmdline_user_args().has("--smoke")
 	if not smoke:
 		GameState.load_game()
-	GameState.reset_bag()
+	GameState.reset_carry()
 
 	room = RoomBuilderScript.new()
 	room.name = "Room"
 	add_child(room)
-	room.build(20261220)
+	room.build(20261220, randi())
 
 	player = PlayerScript.new()
 	player.name = "Player"
@@ -56,7 +55,8 @@ func _ready() -> void:
 	hud = HudScript.new()
 	layer.add_child(hud)
 	hud.action_pressed.connect(_on_action)
-	hud.tool_pressed.connect(_on_tool)
+	hud.rag_pressed.connect(_on_rag)
+	hud.vacuum_pressed.connect(_on_vacuum)
 	hud.look_moved.connect(_on_look)
 	hud.restart_pressed.connect(_on_restart)
 
@@ -66,7 +66,7 @@ func _ready() -> void:
 		s.finished.connect(_on_dust_finished)
 
 	_refresh_hud()
-	hud.toast("Собери мусор, сдай его в контейнер у двери и протри пыль тряпкой", 5.0)
+	hud.toast("В руках помещается 2 предмета. Накопил денег - загляни в МАГАЗИН", 5.0)
 
 	if smoke:
 		call_deferred("_run_smoke")
@@ -105,7 +105,7 @@ func _build_puff() -> void:
 # ---------- ввод ----------
 
 func _on_look(rel: Vector2) -> void:
-	if not room_done:
+	if not room_done and not hud.shop_open:
 		player.apply_look(rel * LOOK_SENSITIVITY)
 
 
@@ -132,21 +132,32 @@ func _process(delta: float) -> void:
 
 
 func _physics_process(delta: float) -> void:
-	player.move_input = Vector2.ZERO if room_done else hud.move_vec
+	var blocked: bool = room_done or hud.shop_open
+	player.move_input = Vector2.ZERO if blocked else hud.move_vec
+	player.speed_mult = GameState.walk_mult()
 	_update_target()
 	var wiping: bool = false
-	if rag_equipped and not room_done and (hud.looking or (not OS.has_feature("android") and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT))):
-		wiping = _do_wipe()
+	var holding: bool = hud.looking or (not OS.has_feature("android") and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT))
+	if tool_kind != 0 and not blocked and holding:
+		if tool_kind == 1:
+			wiping = _do_wipe(GameState.wipe_radius(), GameState.wipe_strength())
+		else:
+			wiping = _do_wipe(0.34, 0.6)
+			_vac_timer -= delta
+			if _vac_timer <= 0.0:
+				_vac_timer = 0.12
+				if _vacuum_pull():
+					wiping = true
 	player.wiping = wiping
 	puff.emitting = wiping
 	_swish_timer -= delta
 	if wiping and _swish_timer <= 0.0:
-		Sfx.play("swish", -12.0, randf_range(0.9, 1.15))
+		Sfx.play("swish", -12.0, randf_range(0.9, 1.15) if tool_kind == 1 else 0.6)
 		_swish_timer = 0.26
 
 
 func _target_collider() -> Object:
-	var hit: Dictionary = player.cast_ray(INTERACT_RANGE, MASK_ALL)
+	var hit: Dictionary = player.cast_ray(GameState.pickup_range(), MASK_ALL)
 	if hit.is_empty():
 		return null
 	return hit.get("collider", null)
@@ -160,26 +171,27 @@ func _update_target() -> void:
 	if coll != null and coll is Node and coll.has_meta("kind"):
 		kind = String(coll.get_meta("kind"))
 		if kind == "trash":
-			prompt = "%s (место в мешке: %d)" % [coll.item_name, coll.slots]
+			prompt = "%s (+%d $)" % [coll.item_name, coll.value]
 			action = "ВЗЯТЬ"
 		elif kind == "dropoff":
-			if GameState.bag_count > 0:
-				prompt = "Сдать мусор: +%d $" % GameState.bag_value
+			if GameState.carry_count() > 0:
+				prompt = "Сдать мусор: +%d $" % GameState.carried_value
 				action = "СДАТЬ"
 			else:
 				prompt = "Контейнер для мусора. Сначала собери что-нибудь"
 		elif kind == "dust":
 			var surf = coll.get_meta("surface")
-			if rag_equipped:
+			if tool_kind != 0:
 				prompt = "%s: %d%% чисто" % [surf.surface_name, int(surf.progress() * 100.0)]
 			else:
-				prompt = "%s — нужна тряпка (кнопка справа)" % surf.surface_name
+				prompt = "%s - нужна тряпка (кнопка справа)" % surf.surface_name
 	hud.target_kind = kind
 	hud.prompt_text = prompt
 	hud.action_text = action
+	hud.tool_kind = tool_kind
 
 
-func _do_wipe() -> bool:
+func _do_wipe(radius: float, strength: float) -> bool:
 	var hit: Dictionary = player.cast_ray(WIPE_RANGE, MASK_DUST)
 	if hit.is_empty():
 		_last_surface = null
@@ -195,21 +207,49 @@ func _do_wipe() -> bool:
 	var p: Vector3 = hit["position"]
 	if surf == _last_surface and _last_point.distance_to(p) < 0.7:
 		var dist: float = _last_point.distance_to(p)
-		var steps: int = maxi(1, int(dist / (WIPE_RADIUS * 0.5)))
+		var steps: int = maxi(1, int(dist / (radius * 0.5)))
 		for i in range(1, steps + 1):
-			surf.erase_at_world(_last_point.lerp(p, float(i) / float(steps)), WIPE_RADIUS, WIPE_STRENGTH)
+			surf.erase_at_world(_last_point.lerp(p, float(i) / float(steps)), radius, strength)
 	else:
-		surf.erase_at_world(p, WIPE_RADIUS, WIPE_STRENGTH)
+		surf.erase_at_world(p, radius, strength)
 	_last_surface = surf
 	_last_point = p
 	puff.global_position = p
 	return true
 
 
+## Пылесос втягивает мелкий мусор перед собой и сразу платит 70% цены.
+func _vacuum_pull() -> bool:
+	var cam: Camera3D = player.camera
+	var origin: Vector3 = cam.global_position
+	var fwd: Vector3 = -cam.global_transform.basis.z
+	var got: bool = false
+	for item in get_tree().get_nodes_in_group("trash"):
+		if not VAC_TYPES.has(item.type_id):
+			continue
+		var to: Vector3 = item.global_position + Vector3(0.0, 0.05, 0.0) - origin
+		var d: float = to.length()
+		if d > 2.4 or d < 0.01:
+			continue
+		if to.normalized().dot(fwd) < 0.82:
+			continue
+		item.collect(origin + fwd * 0.4 + Vector3(0.0, -0.3, 0.0))
+		GameState.add_money(int(round(float(item.value) * 0.7)))
+		GameState.add_xp(item.xp_reward)
+		GameState.lifetime_items += 1
+		items_picked += 1
+		got = true
+	if got:
+		Sfx.play("pop", -6.0, 1.5)
+		_refresh_hud()
+		_check_complete()
+	return got
+
+
 # ---------- действия ----------
 
 func _on_action() -> void:
-	if room_done:
+	if room_done or hud.shop_open:
 		return
 	var coll = _target_collider()
 	if coll == null or not (coll is Node) or not coll.has_meta("kind"):
@@ -219,28 +259,40 @@ func _on_action() -> void:
 		_pickup(coll)
 	elif kind == "dropoff":
 		_deliver()
-	elif kind == "dust" and not rag_equipped:
+	elif kind == "dust" and tool_kind == 0:
 		hud.toast("Возьми тряпку (кнопка справа) и води прицелом по пыли")
 
 
-func _on_tool() -> void:
-	if room_done:
-		return
-	rag_equipped = not rag_equipped
-	hud.tool_active = rag_equipped
-	player.set_rag(rag_equipped)
+func _set_tool(kind: int) -> void:
+	tool_kind = kind
+	player.set_tool(kind)
+	hud.tool_kind = kind
 	Sfx.play("pop", -8.0, 0.7)
-	if rag_equipped:
-		hud.toast("Тряпка в руках: держи палец справа на экране и води прицелом по пыли")
+	if kind == 1:
+		hud.toast("Тряпка: держи палец справа на экране и води прицелом по пыли")
+	elif kind == 2:
+		hud.toast("Пылесос: целься в мелкий мусор и пыль, держи палец справа")
 	else:
-		hud.toast("Тряпка убрана")
+		hud.toast("Инструмент убран")
+
+
+func _on_rag() -> void:
+	if room_done or hud.shop_open:
+		return
+	_set_tool(0 if tool_kind == 1 else 1)
+
+
+func _on_vacuum() -> void:
+	if room_done or hud.shop_open:
+		return
+	_set_tool(0 if tool_kind == 2 else 2)
 
 
 func _pickup(item) -> void:
 	if item.collected:
 		return
-	if not GameState.try_add_to_bag(item.slots, item.value, item.xp_reward):
-		hud.toast("Мешок полон! Отнеси мусор в контейнер у двери")
+	if not GameState.try_pick(item.type_id, item.item_name, item.value, item.xp_reward):
+		hud.toast("Руки заняты! Сдай мусор в контейнер (или купи мешок в магазине)")
 		Sfx.play("error", -4.0)
 		return
 	var cam: Camera3D = player.camera
@@ -255,10 +307,10 @@ func _pickup(item) -> void:
 
 
 func _deliver() -> void:
-	if GameState.bag_count == 0:
-		hud.toast("Мешок пуст")
+	if GameState.carry_count() == 0:
+		hud.toast("Руки пусты")
 		return
-	var r: Dictionary = GameState.deliver_bag()
+	var r: Dictionary = GameState.deliver_all()
 	Sfx.play("drop")
 	Sfx.play("cash", -2.0)
 	hud.toast("Сдано: %d шт.  +%d $  +%d XP" % [r["count"], r["money"], r["xp"]])
@@ -280,7 +332,7 @@ func _on_dust_finished(surf) -> void:
 
 func _on_level_up(new_level: int) -> void:
 	Sfx.play("levelup")
-	hud.toast("НОВЫЙ УРОВЕНЬ: %d!" % new_level, 3.5)
+	hud.toast("НОВЫЙ УРОВЕНЬ: %d! Загляни в магазин" % new_level, 3.5)
 
 
 func _dust_done_count() -> int:
@@ -302,8 +354,8 @@ func _refresh_hud() -> void:
 	hud.s_level = GameState.level
 	hud.s_xp = GameState.xp
 	hud.s_xp_need = GameState.xp_needed()
-	hud.s_bag = GameState.bag_slots
-	hud.s_bag_cap = GameState.bag_capacity
+	hud.s_carry = GameState.carry_count()
+	hud.s_cap = GameState.carry_capacity()
 	hud.s_trash_left = _trash_left()
 	hud.s_trash_total = room.trash_total
 	hud.s_dust_done = _dust_done_count()
@@ -313,7 +365,7 @@ func _refresh_hud() -> void:
 func _check_complete() -> void:
 	if room_done:
 		return
-	if _trash_left() > 0 or _dust_done_count() < room.dust_surfaces.size() or GameState.bag_count > 0:
+	if _trash_left() > 0 or _dust_done_count() < room.dust_surfaces.size() or GameState.carry_count() > 0:
 		return
 	room_done = true
 	GameState.lifetime_rooms += 1
@@ -350,9 +402,25 @@ func _run_smoke() -> void:
 	await get_tree().process_frame
 	await get_tree().process_frame
 	var ok: bool = true
+
+	# магазин: без денег нельзя, с деньгами и уровнем можно, ёмкость растёт
+	if GameState.try_buy("cart") == "":
+		ok = false
+		print("SMOKE_FAIL bought cart without money/level")
+	GameState.money = 5000
+	GameState.level = 10
+	for u in GameState.UPGRADES:
+		var problem: String = GameState.try_buy(String(u["id"]))
+		if problem != "":
+			ok = false
+			print("SMOKE_FAIL buy ", u["id"], ": ", problem)
+	if GameState.carry_capacity() != 22:
+		ok = false
+		print("SMOKE_FAIL capacity ", GameState.carry_capacity())
+
 	var trash_total: int = _trash_left()
 	for item in get_tree().get_nodes_in_group("trash"):
-		if GameState.bag_free() < item.slots:
+		if GameState.carry_free() < 1:
 			_deliver()
 		_pickup(item)
 	_deliver()

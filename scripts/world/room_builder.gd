@@ -16,12 +16,14 @@ var rgb_lights: Array = []
 var dust_surfaces: Array = []
 var trash_total: int = 0
 var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+var trash_rng: RandomNumberGenerator = RandomNumberGenerator.new()
 var hue: float = 0.0
 var _screen_mats: Dictionary = {}
 
 
-func build(seed_value: int) -> void:
+func build(seed_value: int, trash_seed: int = 1) -> void:
 	rng.seed = seed_value
+	trash_rng.seed = trash_seed
 	furniture = MeshBatch.new()
 	glow = MeshBatch.new()
 	rgb = MeshBatch.new()
@@ -614,7 +616,18 @@ func _spawn_trash() -> void:
 	]
 	for entry in list:
 		var t: String = String(entry[0])
+		# Каждый заход мусор раскладывается по-разному: часть предметов пропадает,
+		# остальные слегка сдвигаются и поворачиваются. Секрет бывает не всегда.
+		if t == "moldy":
+			if trash_rng.randf() > 0.4:
+				continue
+		elif trash_rng.randf() < 0.2:
+			continue
 		var pos: Vector3 = Vector3(float(entry[1]), float(entry[2]), float(entry[3]))
-		var item = TrashFactory.create(t, pos, float(entry[4]), rng)
+		if pos.y < 0.01:
+			pos.x += trash_rng.randf_range(-0.15, 0.15)
+			pos.z += trash_rng.randf_range(-0.15, 0.15)
+		var yaw: float = float(entry[4]) + trash_rng.randf_range(-40.0, 40.0)
+		var item = TrashFactory.create(t, pos, yaw, trash_rng)
 		holder.add_child(item)
 		trash_total += 1

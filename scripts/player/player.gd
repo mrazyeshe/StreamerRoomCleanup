@@ -11,7 +11,9 @@ var move_input: Vector2 = Vector2.ZERO
 var wiping: bool = false
 var camera: Camera3D
 var rag: MeshInstance3D
-var rag_on: bool = false
+var tool_kind: int = 0
+var speed_mult: float = 1.0
+var vac: Node3D
 var yaw: float = 0.0
 var pitch: float = 0.0
 var _bob: float = 0.0
@@ -50,10 +52,35 @@ func _ready() -> void:
 	rag.visible = false
 	camera.add_child(rag)
 
+	vac = Node3D.new()
+	var vb := MeshInstance3D.new()
+	var vbm := BoxMesh.new()
+	vbm.size = Vector3(0.11, 0.11, 0.5)
+	vb.mesh = vbm
+	var vm := StandardMaterial3D.new()
+	vm.albedo_color = Color(0.2, 0.42, 0.85)
+	vm.roughness = 0.5
+	vb.material_override = vm
+	vac.add_child(vb)
+	var vn := MeshInstance3D.new()
+	var vnm := BoxMesh.new()
+	vnm.size = Vector3(0.26, 0.04, 0.1)
+	vn.mesh = vnm
+	vn.position = Vector3(0, -0.02, -0.28)
+	var vm2 := StandardMaterial3D.new()
+	vm2.albedo_color = Color(0.15, 0.15, 0.2)
+	vn.material_override = vm2
+	vac.add_child(vn)
+	vac.position = Vector3(0.26, -0.27, -0.55)
+	vac.rotation = Vector3(0.1, 0.15, 0.0)
+	vac.visible = false
+	camera.add_child(vac)
 
-func set_rag(on: bool) -> void:
-	rag_on = on
-	rag.visible = on
+
+func set_tool(kind: int) -> void:
+	tool_kind = kind
+	rag.visible = (kind == 1)
+	vac.visible = (kind == 2)
 
 
 func set_yaw(value: float) -> void:
@@ -81,8 +108,8 @@ func _physics_process(delta: float) -> void:
 	v.y += Input.get_action_strength("move_back") - Input.get_action_strength("move_forward")
 	v = v.limit_length(1.0)
 	var dir: Vector3 = global_transform.basis * Vector3(v.x, 0.0, v.y)
-	velocity.x = dir.x * WALK_SPEED
-	velocity.z = dir.z * WALK_SPEED
+	velocity.x = dir.x * WALK_SPEED * speed_mult
+	velocity.z = dir.z * WALK_SPEED * speed_mult
 	if not is_on_floor():
 		velocity.y -= GRAVITY * delta
 	else:
@@ -102,12 +129,14 @@ func _physics_process(delta: float) -> void:
 
 func _process(delta: float) -> void:
 	_t += delta
-	if not rag_on:
+	if tool_kind == 0:
 		return
-	var target: Vector3 = _rag_base
+	var node: Node3D = rag if tool_kind == 1 else vac
+	var base: Vector3 = _rag_base if tool_kind == 1 else Vector3(0.26, -0.27, -0.55)
+	var target: Vector3 = base
 	if wiping:
-		target.x += sin(_t * 16.0) * 0.07
+		target.x += sin(_t * 16.0) * (0.07 if tool_kind == 1 else 0.025)
 		target.z += cos(_t * 16.0) * 0.03
 	else:
 		target.y += sin(_t * 1.6) * 0.004
-	rag.position = rag.position.lerp(target, minf(1.0, delta * 14.0))
+	node.position = node.position.lerp(target, minf(1.0, delta * 14.0))
