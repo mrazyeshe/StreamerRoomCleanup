@@ -1,127 +1,32 @@
-extends Node3D
-## Строит комнату стримера целиком из кода: стены, мебель, свет, экраны,
-## RGB-подсветка, пыльные поверхности и расставленный мусор.
-## Вся мебель склеена в 3 меша (обычный, светящийся, RGB) — это быстро на телефоне.
+extends "res://scripts/world/builder_base.gd"
+## Комната стримера: стены, мебель, свет, экраны, RGB-подсветка, пыль и случайный мусор.
+## Вся мебель склеена в 3 меша (обычный, светящийся, RGB) - это быстро на телефоне.
 
-const MeshBatch = preload("res://scripts/core/mesh_batch.gd")
-const TrashFactory = preload("res://scripts/world/trash_factory.gd")
-const DustSurfaceScript = preload("res://scripts/world/dust_surface.gd")
-
-var furniture
-var glow
-var rgb
-var colliders: StaticBody3D
-var rgb_material: StandardMaterial3D
-var rgb_lights: Array = []
-var dust_surfaces: Array = []
-var trash_total: int = 0
-var rng: RandomNumberGenerator = RandomNumberGenerator.new()
-var trash_rng: RandomNumberGenerator = RandomNumberGenerator.new()
-var hue: float = 0.0
+var live_texture: Texture2D = null
+var door_open: bool = true
 var _screen_mats: Dictionary = {}
 
 
-func build(seed_value: int, trash_seed: int = 1) -> void:
-	rng.seed = seed_value
-	trash_rng.seed = trash_seed
-	furniture = MeshBatch.new()
-	glow = MeshBatch.new()
-	rgb = MeshBatch.new()
-	rgb_material = StandardMaterial3D.new()
-	rgb_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	rgb_material.albedo_color = Color(0.2, 0.5, 1.0)
-	colliders = StaticBody3D.new()
-	colliders.name = "Colliders"
-	add_child(colliders)
+func build(seed_value: int, trash_seed: int = 1, density: float = 1.0) -> void:
+	begin(seed_value, trash_seed)
 	_environment()
 	_shell()
 	_desk_area()
 	_bed_area()
 	_right_wall()
 	_decor()
-	_dropoff()
+	_cabinet()
 	_lights()
 	_motes()
-	_commit()
-	_spawn_trash()
-
-
-func _process(delta: float) -> void:
-	hue = fposmod(hue + delta * 0.05, 1.0)
-	rgb_material.albedo_color = Color.from_hsv(hue, 0.85, 1.0)
-	for i in rgb_lights.size():
-		var l: OmniLight3D = rgb_lights[i]
-		l.light_color = Color.from_hsv(fposmod(hue + 0.35 * float(i + 1), 1.0), 0.75, 1.0)
-
-
-# ---------- вспомогательные функции ----------
-
-func _box(pos: Vector3, size: Vector3, col: Color, yaw: float = 0.0, solid: bool = false) -> void:
-	furniture.box(MeshBatch.T(pos, Vector3(0.0, yaw, 0.0)), size, col)
-	if solid:
-		_collider(pos, size, yaw)
-
-
-func _cyl(pos: Vector3, rb: float, rt: float, h: float, col: Color, euler: Vector3 = Vector3.ZERO, seg: int = 10) -> void:
-	furniture.cyl(MeshBatch.T(pos, euler), rb, rt, h, col, seg)
-
-
-func _ell(pos: Vector3, radii: Vector3, col: Color, seg: int = 8, rings: int = 5) -> void:
-	furniture.ellipsoid(MeshBatch.T(pos), radii, col, seg, rings)
-
-
-func _gbox(pos: Vector3, size: Vector3, col: Color, yaw: float = 0.0) -> void:
-	glow.box(MeshBatch.T(pos, Vector3(0.0, yaw, 0.0)), size, col)
-
-
-func _rbox(pos: Vector3, size: Vector3, euler: Vector3 = Vector3.ZERO) -> void:
-	rgb.box(MeshBatch.T(pos, euler), size, Color(1, 1, 1, 1))
-
-
-func _gpart(gpos: Vector3, gyaw: float, lpos: Vector3, size: Vector3, col: Color, leuler: Vector3 = Vector3.ZERO) -> void:
-	var g: Transform3D = Transform3D(Basis(Vector3.UP, gyaw), gpos)
-	furniture.box(g * MeshBatch.T(lpos, leuler), size, col)
-
-
-func _collider(pos: Vector3, size: Vector3, yaw: float = 0.0) -> void:
-	var cs := CollisionShape3D.new()
-	var sh := BoxShape3D.new()
-	sh.size = size
-	cs.shape = sh
-	cs.transform = Transform3D(Basis(Vector3.UP, yaw), pos)
-	colliders.add_child(cs)
-
-
-func _omni(pos: Vector3, col: Color, energy: float, rng_m: float) -> OmniLight3D:
-	var l := OmniLight3D.new()
-	l.position = pos
-	l.light_color = col
-	l.light_energy = energy
-	l.omni_range = rng_m
-	l.shadow_enabled = false
-	add_child(l)
-	return l
-
-
-func _add_dust(label: String, pos: Vector3, normal: Vector3, quad_size: Vector2, money: int, xp_amount: int) -> void:
-	var d = DustSurfaceScript.new()
-	d.name = "Dust_" + str(dust_surfaces.size())
-	add_child(d)
-	d.setup(label, pos, normal, quad_size, money, xp_amount)
-	dust_surfaces.append(d)
-
-
-func _rect(img: Image, x0: int, y0: int, x1: int, y1: int, col: Color) -> void:
-	for y in range(maxi(0, y0), mini(img.get_height(), y1 + 1)):
-		for x in range(maxi(0, x0), mini(img.get_width(), x1 + 1)):
-			img.set_pixel(x, y, col)
+	commit_meshes()
+	_spawn_trash(density)
 
 
 # ---------- окружение, стены, пол ----------
 
 func _environment() -> void:
 	var we := WorldEnvironment.new()
-	var env := Environment.new()
+	env = Environment.new()
 	env.background_mode = Environment.BG_COLOR
 	env.background_color = Color(0.02, 0.025, 0.05)
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
@@ -133,6 +38,18 @@ func _environment() -> void:
 	env.fog_density = 0.025
 	we.environment = env
 	add_child(we)
+
+
+func _front_wall(col: Color) -> void:
+	_box(Vector3(-1.0375, 1.5, 3.6), Vector3(6.325, 3.0, 0.2), col, 0.0, true)
+	_box(Vector3(3.6375, 1.5, 3.6), Vector3(1.125, 3.0, 0.2), col, 0.0, true)
+	_box(Vector3(2.6, 2.55, 3.6), Vector3(0.95, 0.9, 0.2), col)
+	var frame: Color = Color(0.12, 0.09, 0.08)
+	_box(Vector3(2.095, 1.05, 3.6), Vector3(0.06, 2.1, 0.24), frame)
+	_box(Vector3(3.105, 1.05, 3.6), Vector3(0.06, 2.1, 0.24), frame)
+	_box(Vector3(2.6, 2.13, 3.6), Vector3(1.07, 0.06, 0.24), frame)
+	if not door_open:
+		_box(Vector3(2.6, 1.05, 3.6), Vector3(0.95, 2.1, 0.2), Color(0.28, 0.18, 0.12), 0.0, true)
 
 
 func _wood() -> Color:
@@ -155,24 +72,19 @@ func _shell() -> void:
 	_box(Vector3(0, 1.5, -3.6), Vector3(8.4, 3.0, 0.2), wall_a, 0.0, true)
 	_box(Vector3(-4.1, 1.5, 0), Vector3(0.2, 3.0, 7.0), wall_b, 0.0, true)
 	_box(Vector3(4.1, 1.5, 0), Vector3(0.2, 3.0, 7.0), wall_b, 0.0, true)
-	_box(Vector3(0, 1.5, 3.6), Vector3(8.4, 3.0, 0.2), wall_b, 0.0, true)
+	_front_wall(wall_b)
 	_box(Vector3(0, 3.1, 0), Vector3(8.4, 0.2, 7.4), Color(0.05, 0.055, 0.09), 0.0, true)
 	# нижние панели и плинтусы
 	_box(Vector3(0, 0.5, -3.485), Vector3(8.0, 1.0, 0.03), panel)
 	_box(Vector3(-3.985, 0.5, 0), Vector3(0.03, 1.0, 7.0), panel)
 	_box(Vector3(3.985, 0.5, 0), Vector3(0.03, 1.0, 7.0), panel)
-	_box(Vector3(0, 0.5, 3.485), Vector3(8.0, 1.0, 0.03), panel)
+	_box(Vector3(-0.9375, 0.5, 3.485), Vector3(6.125, 1.0, 0.03), panel)
+	_box(Vector3(3.5375, 0.5, 3.485), Vector3(0.925, 1.0, 0.03), panel)
 	_box(Vector3(0, 0.05, -3.47), Vector3(8.0, 0.1, 0.05), base)
 	_box(Vector3(-3.97, 0.05, 0), Vector3(0.05, 0.1, 7.0), base)
 	_box(Vector3(3.97, 0.05, 0), Vector3(0.05, 0.1, 7.0), base)
-	_box(Vector3(0, 0.05, 3.47), Vector3(8.0, 0.1, 0.05), base)
-	# дверь
-	_box(Vector3(2.6, 1.025, 3.47), Vector3(0.95, 2.05, 0.05), Color(0.28, 0.18, 0.12))
-	_box(Vector3(2.095, 1.05, 3.46), Vector3(0.06, 2.1, 0.07), Color(0.12, 0.09, 0.08))
-	_box(Vector3(3.105, 1.05, 3.46), Vector3(0.06, 2.1, 0.07), Color(0.12, 0.09, 0.08))
-	_box(Vector3(2.6, 2.1, 3.46), Vector3(1.07, 0.06, 0.07), Color(0.12, 0.09, 0.08))
-	_ell(Vector3(2.25, 1.0, 3.43), Vector3(0.03, 0.03, 0.03), Color(0.8, 0.7, 0.3))
-	_box(Vector3(2.6, 0.006, 3.1), Vector3(0.9, 0.012, 0.5), Color(0.18, 0.18, 0.24))
+	_box(Vector3(-0.9375, 0.05, 3.47), Vector3(6.125, 0.1, 0.05), base)
+	_box(Vector3(3.5375, 0.05, 3.47), Vector3(0.925, 0.1, 0.05), base)
 	# коврик и ковёр
 	_box(Vector3(0.4, 0.008, 0.3), Vector3(3.2, 0.016, 2.4), Color(0.22, 0.1, 0.32))
 	_box(Vector3(0.4, 0.014, 0.3), Vector3(2.9, 0.016, 2.1), Color(0.32, 0.16, 0.44))
@@ -229,7 +141,10 @@ func _screen_material(kind: int) -> StandardMaterial3D:
 	if not _screen_mats.has(kind):
 		var m := StandardMaterial3D.new()
 		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		m.albedo_texture = _make_screen(kind)
+		if kind == 1 and live_texture != null:
+			m.albedo_texture = live_texture
+		else:
+			m.albedo_texture = _make_screen(kind)
 		m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
 		_screen_mats[kind] = m
 	return _screen_mats[kind]
@@ -341,12 +256,12 @@ func _desk_area() -> void:
 	_add_dust("Холодильник", Vector3(-3.55, 0.9, -3.1), Vector3.UP, Vector2(0.5, 0.5), 15, 8)
 
 	# кольцевая лампа на стойке
-	_cyl(Vector3(1.55, 0.015, -2.4), 0.2, 0.2, 0.03, Color(0.06, 0.06, 0.08))
-	_cyl(Vector3(1.55, 0.78, -2.4), 0.012, 0.012, 1.5, Color(0.1, 0.1, 0.12))
+	_cyl(Vector3(1.0, 0.015, -2.3), 0.2, 0.2, 0.03, Color(0.06, 0.06, 0.08))
+	_cyl(Vector3(1.0, 0.78, -2.3), 0.012, 0.012, 1.5, Color(0.1, 0.1, 0.12))
 	for i in 16:
 		var a: float = TAU * float(i) / 16.0
-		_gbox_rot(Vector3(1.55 + cos(a) * 0.22, 1.5 + sin(a) * 0.22, -2.4), Vector3(0.06, 0.035, 0.03), a + PI * 0.5)
-	_box(Vector3(1.55, 1.5, -2.4), Vector3(0.07, 0.13, 0.012), Color(0.05, 0.05, 0.07))
+		_gbox_rot(Vector3(1.0 + cos(a) * 0.22, 1.5 + sin(a) * 0.22, -2.3), Vector3(0.06, 0.035, 0.03), a + PI * 0.5)
+	_box(Vector3(1.0, 1.5, -2.3), Vector3(0.07, 0.13, 0.012), Color(0.05, 0.05, 0.07))
 
 
 func _gbox_rot(pos: Vector3, size: Vector3, roll: float) -> void:
@@ -485,61 +400,14 @@ func _poster(pos: Vector3, yaw: float, w: float, h: float, c1: Color, c2: Color,
 
 
 func _decor() -> void:
-	_poster(Vector3(1.6, 1.75, -3.485), 0.0, 0.6, 0.85, Color(0.9, 0.9, 0.95), Color(0.9, 0.2, 0.5), Color(0.1, 0.1, 0.2))
-	_poster(Vector3(2.45, 1.55, -3.485), 0.0, 0.5, 0.7, Color(0.1, 0.1, 0.2), Color(0.2, 0.7, 0.9), Color(0.9, 0.8, 0.2))
+	_poster(Vector3(2.0, 2.5, -3.485), 0.0, 0.9, 0.5, Color(0.1, 0.1, 0.2), Color(0.2, 0.7, 0.9), Color(0.9, 0.8, 0.2))
 	_poster(Vector3(-3.985, 1.8, 0.2), PI * 0.5, 0.8, 0.55, Color(0.95, 0.9, 0.8), Color(0.3, 0.3, 0.8), Color(0.8, 0.2, 0.3))
 	_poster(Vector3(-3.985, 1.7, 1.0), PI * 0.5, 0.5, 0.7, Color(0.1, 0.1, 0.15), Color(0.9, 0.5, 0.1), Color(0.9, 0.9, 0.9))
 	_poster(Vector3(3.985, 1.8, 0.6), -PI * 0.5, 0.7, 0.9, Color(0.9, 0.9, 0.95), Color(0.2, 0.8, 0.5), Color(0.2, 0.2, 0.3))
-	# неоновая вывеска
-	var sign_label := Label3D.new()
-	sign_label.text = "LIVE"
-	sign_label.font_size = 180
-	sign_label.pixel_size = 0.0045
-	sign_label.modulate = Color(1.0, 0.25, 0.55)
-	sign_label.outline_modulate = Color(0.5, 0.05, 0.25)
-	sign_label.outline_size = 16
-	sign_label.shaded = false
-	sign_label.position = Vector3(-1.2, 2.25, -3.47)
-	add_child(sign_label)
+	_neon_sign()
+	_banner()
 	_rbox(Vector3(-1.2, 2.02, -3.475), Vector3(1.2, 0.02, 0.02))
 	_rbox(Vector3(-1.2, 2.5, -3.475), Vector3(1.2, 0.02, 0.02))
-
-
-func _dropoff() -> void:
-	var gr: Color = Color(0.1, 0.42, 0.26)
-	_box(Vector3(3.5, 0.55, 2.7), Vector3(0.9, 0.8, 0.6), gr)
-	_box(Vector3(3.5, 0.975, 2.7), Vector3(0.94, 0.05, 0.64), gr.darkened(0.3))
-	_cyl(Vector3(3.2, 0.1, 2.45), 0.08, 0.08, 0.06, Color(0.05, 0.05, 0.06), Vector3(0, 0, PI * 0.5))
-	_cyl(Vector3(3.8, 0.1, 2.45), 0.08, 0.08, 0.06, Color(0.05, 0.05, 0.06), Vector3(0, 0, PI * 0.5))
-	var lb: Basis = Basis(Vector3.RIGHT, 1.9)
-	var hinge: Vector3 = Vector3(3.5, 0.975, 3.0)
-	furniture.box(Transform3D(lb, hinge + lb * Vector3(0, 0.02, -0.31)), Vector3(0.92, 0.04, 0.62), gr.darkened(0.15))
-	_ell(Vector3(3.5, 1.0, 2.7), Vector3(0.3, 0.12, 0.2), Color(0.05, 0.05, 0.07))
-	_ell(Vector3(3.35, 1.05, 2.78), Vector3(0.14, 0.1, 0.12), Color(0.08, 0.08, 0.1))
-	_gbox(Vector3(3.5, 0.82, 2.395), Vector3(0.7, 0.04, 0.006), Color(0.3, 1.0, 0.5))
-	var label := Label3D.new()
-	label.text = "СДАТЬ МУСОР"
-	label.font_size = 96
-	label.pixel_size = 0.004
-	label.modulate = Color(0.4, 1.0, 0.6)
-	label.outline_size = 12
-	label.outline_modulate = Color(0.0, 0.2, 0.1)
-	label.shaded = false
-	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	label.position = Vector3(3.5, 1.65, 2.7)
-	add_child(label)
-	var body := StaticBody3D.new()
-	body.name = "Dropoff"
-	body.position = Vector3(3.5, 0.55, 2.7)
-	body.collision_layer = 1 | 8
-	body.collision_mask = 0
-	var cs := CollisionShape3D.new()
-	var sh := BoxShape3D.new()
-	sh.size = Vector3(0.95, 1.0, 0.65)
-	cs.shape = sh
-	body.add_child(cs)
-	add_child(body)
-	body.set_meta("kind", "dropoff")
 
 
 # ---------- свет и частицы ----------
@@ -554,6 +422,7 @@ func _lights() -> void:
 
 func _motes() -> void:
 	var p := CPUParticles3D.new()
+	motes = p
 	p.amount = 80
 	p.lifetime = 12.0
 	p.preprocess = 12.0
@@ -577,67 +446,86 @@ func _motes() -> void:
 	add_child(p)
 
 
-# ---------- сборка мешей ----------
-
-func _commit() -> void:
-	var mf: MeshInstance3D = furniture.make_instance(MeshBatch.lit_material())
-	mf.name = "Furniture"
-	add_child(mf)
-	var mg: MeshInstance3D = glow.make_instance(MeshBatch.glow_material())
-	mg.name = "Glow"
-	add_child(mg)
-	var mr: MeshInstance3D = rgb.make_instance(rgb_material)
-	mr.name = "RGB"
-	add_child(mr)
-
-
 # ---------- мусор ----------
 
-func _spawn_trash() -> void:
+func _spawn_trash(density: float) -> void:
 	var holder := Node3D.new()
 	holder.name = "Trash"
 	add_child(holder)
-	var list: Array = [
-		# пол
-		["pizza", 1.4, 0.0, 1.2, 20], ["pizza", 1.62, 0.045, 1.28, -35], ["pizza", -1.4, 0.0, 0.3, 80], ["pizza", 0.2, 0.0, -1.0, -30],
-		["burger", 0.3, 0.0, 1.9, 0], ["burger", -2.0, 0.0, 1.8, 45], ["burger", 2.3, 0.0, -1.4, 100],
-		["fries", 1.0, 0.0, 0.2, 30], ["fries", -0.7, 0.0, 2.3, 200], ["fries", 2.8, 0.0, 0.2, 70],
-		["can", 0.6, 0.0, -0.4, 0], ["can", -2.2, 0.0, -0.8, 60], ["can", 1.9, 0.0, 2.2, 120], ["can", 3.2, 0.0, -0.2, 10], ["can", -1.0, 0.0, -1.6, 140],
-		["energy", 1.0, 0.0, -2.0, 0], ["energy", -0.3, 0.0, -1.9, 30],
-		["bottle", -0.3, 0.0, 0.9, 15], ["bottle", 2.1, 0.0, 0.4, 100], ["bottle", -2.6, 0.0, 2.0, 0], ["bottle", 0.4, 0.0, 2.6, 50],
-		["cup", -1.8, 0.0, 0.7, 0], ["cup", 1.2, 0.0, -0.7, 0], ["cup", 2.6, 0.0, 2.0, 0],
-		["napkin", 0.1, 0.0, 0.4, 0], ["napkin", 0.9, 0.0, 1.0, 60], ["napkin", -1.2, 0.0, 1.6, 10], ["napkin", 1.8, 0.0, -0.5, 0], ["napkin", -2.2, 0.0, 0.6, 30],
-		["crumbs", 0.5, 0.0, 0.9, 0], ["crumbs", -1.6, 0.0, -0.2, 0], ["crumbs", 1.4, 0.0, 1.9, 0],
-		["sock", -2.2, 0.0, 1.5, 30], ["sock", 0.7, 0.0, -1.3, 80],
-		["shirt", -0.8, 0.0, 2.9, 20], ["shirt", 1.7, 0.0, -1.9, 100],
-		["chips", 1.9, 0.0, 0.8, 0], ["chips", -1.3, 0.0, -0.8, 45], ["chips", 2.6, 0.0, -2.0, 10],
-		["noodles", -0.2, 0.0, 1.4, 0], ["noodles", 3.1, 0.0, 1.8, 0],
-		["plate", 0.7, 0.0, -1.6, 0], ["plate", -3.0, 0.0, 2.0, 0],
-		# кровать
-		["shirt", -3.0, 0.52, 0.7, 10], ["chips", -3.3, 0.52, 0.2, 0], ["can", -2.7, 0.5, -0.2, 0], ["pizza", -3.15, 0.53, 0.95, 15],
-		# стол
-		["can", -2.25, 0.787, -3.0, 0], ["energy", -1.65, 0.787, -2.95, 0], ["cup", 0.1, 0.787, -2.95, 0], ["noodles", 0.25, 0.787, -3.0, 0],
-		["napkin", -0.85, 0.787, -2.8, 0], ["fries", -2.05, 0.787, -3.1, 0], ["bottle", -0.85, 0.787, -3.0, 0], ["burger", -2.05, 0.787, -2.8, 0],
-		# комод и холодильник
-		["can", 3.7, 0.85, 0.2, 0], ["cup", 3.75, 0.85, 1.0, 0], ["napkin", 3.65, 0.85, 0.6, 30],
-		["pizza", -3.55, 0.9, -3.1, 10], ["energy", -3.7, 0.9, -3.3, 0],
-		# секрет
-		["moldy", -3.6, 0.0, -2.2, 0],
+	var floor_excl: Array = [
+		Rect2(-3.0, -3.55, 3.5, 0.95), Rect2(-1.75, -2.5, 1.0, 0.8), Rect2(0.45, -3.3, 0.6, 0.45),
+		Rect2(-3.9, -3.4, 0.65, 0.65), Rect2(-3.95, -0.95, 1.7, 2.3), Rect2(3.3, -3.55, 0.75, 1.1),
+		Rect2(3.5, -2.3, 0.55, 1.4), Rect2(3.4, -0.05, 0.65, 1.3), Rect2(2.4, 0.4, 1.0, 1.0),
+		Rect2(0.7, -2.6, 0.6, 0.6), Rect2(1.2, -3.55, 1.65, 0.5), Rect2(2.0, 3.0, 1.4, 0.5),
 	]
-	for entry in list:
-		var t: String = String(entry[0])
-		# Каждый заход мусор раскладывается по-разному: часть предметов пропадает,
-		# остальные слегка сдвигаются и поворачиваются. Секрет бывает не всегда.
-		if t == "moldy":
-			if trash_rng.randf() > 0.4:
-				continue
-		elif trash_rng.randf() < 0.2:
-			continue
-		var pos: Vector3 = Vector3(float(entry[1]), float(entry[2]), float(entry[3]))
-		if pos.y < 0.01:
-			pos.x += trash_rng.randf_range(-0.15, 0.15)
-			pos.z += trash_rng.randf_range(-0.15, 0.15)
-		var yaw: float = float(entry[4]) + trash_rng.randf_range(-40.0, 40.0)
-		var item = TrashFactory.create(t, pos, yaw, trash_rng)
-		holder.add_child(item)
-		trash_total += 1
+	var zones: Array = [
+		{"rect": Rect2(-3.8, -3.3, 7.6, 6.6), "y": 0.0, "pool": TrashFactory.POOL_FLOOR, "density": 0.85, "excl": floor_excl, "gap": 0.36},
+		{"rect": Rect2(-2.7, -3.02, 1.1, 0.3), "y": 0.787, "pool": TrashFactory.POOL_DESK, "density": 9.0, "gap": 0.24},
+		{"rect": Rect2(-0.1, -3.02, 0.4, 0.3), "y": 0.787, "pool": TrashFactory.POOL_DESK, "density": 9.0, "gap": 0.24},
+		{"rect": Rect2(-3.7, -0.1, 1.2, 1.2), "y": 0.52, "pool": TrashFactory.POOL_BED, "density": 2.2, "gap": 0.3},
+		{"rect": Rect2(3.6, 0.35, 0.3, 0.75), "y": 0.85, "pool": TrashFactory.POOL_TOP, "density": 5.0, "gap": 0.22},
+		{"rect": Rect2(-3.8, -3.35, 0.5, 0.5), "y": 0.9, "pool": TrashFactory.POOL_TOP, "density": 4.0, "gap": 0.22},
+	]
+	for z in zones:
+		_spawn_zone(holder, z, density)
+	trash_total += TrashSpawner.spawn_secret(holder, [Vector3(-3.6, 0.0, -2.2), Vector3(-3.45, 0.0, -1.5), Vector3(3.2, 0.0, 1.7)], 0.4, trash_rng)
+
+
+# ---------- неон, баннер, витрина ----------
+
+func _neon_sign() -> void:
+	_label(Settings.nick, Vector3(-1.2, 2.28, -3.47), 0.0, 76, Color(1.0, 0.25, 0.6), Color(0.5, 0.05, 0.25))
+	_gbox(Vector3(-2.75, 2.28, -3.47), Vector3(0.3, 0.14, 0.01), Color(0.95, 0.1, 0.15))
+	_label("LIVE", Vector3(-2.75, 2.28, -3.46), 0.0, 34, Color(1, 1, 1), Color(0.3, 0, 0))
+
+
+func _banner() -> void:
+	_gbox(Vector3(-3.97, 2.5, 0.6), Vector3(0.04, 0.45, 1.3), Color(0.1, 0.65, 0.95))
+	_box(Vector3(-3.975, 2.5, -0.07), Vector3(0.05, 0.5, 0.05), Color(0.06, 0.06, 0.09))
+	_box(Vector3(-3.975, 2.5, 1.27), Vector3(0.05, 0.5, 0.05), Color(0.06, 0.06, 0.09))
+	_label("SUBSCRIBE!", Vector3(-3.94, 2.5, 0.6), PI * 0.5, 52, Color(1, 1, 1), Color(0.0, 0.25, 0.45))
+
+
+func _cabinet() -> void:
+	var wood: Color = Color(0.16, 0.12, 0.14)
+	var cx: float = 2.0
+	var cz: float = -3.33
+	_box(Vector3(cx - 0.76, 0.9, cz), Vector3(0.05, 1.8, 0.3), wood)
+	_box(Vector3(cx + 0.76, 0.9, cz), Vector3(0.05, 1.8, 0.3), wood)
+	_box(Vector3(cx, 1.78, cz), Vector3(1.57, 0.05, 0.3), wood)
+	_box(Vector3(cx, 0.1, cz), Vector3(1.57, 0.2, 0.3), wood)
+	_flat(Vector3(cx, 0.9, cz - 0.14), Vector3(1.47, 1.6, 0.02), Color(0.07, 0.06, 0.1))
+	_collider(Vector3(cx, 0.9, cz), Vector3(1.57, 1.8, 0.3))
+	_rbox(Vector3(cx, 1.74, cz + 0.12), Vector3(1.4, 0.012, 0.012))
+	for lvl in [0.215, 0.635, 1.055, 1.475]:
+		var y: float = float(lvl)
+		_box(Vector3(cx, y - 0.015, cz), Vector3(1.47, 0.03, 0.28), wood.lightened(0.1))
+		var x: float = cx - 0.62
+		while x < cx + 0.6:
+			var kind: int = rng.randi() % 5
+			var gold: Color = Color(0.95, 0.75, 0.2)
+			var cc: Color = Color.from_hsv(rng.randf(), 0.55, 0.9)
+			if kind == 0:
+				_box(Vector3(x, y + 0.015, cz + 0.02), Vector3(0.08, 0.03, 0.08), Color(0.08, 0.08, 0.1))
+				_cyl(Vector3(x, y + 0.07, cz + 0.02), 0.012, 0.012, 0.08, gold)
+				_cyl(Vector3(x, y + 0.14, cz + 0.02), 0.018, 0.05, 0.08, gold)
+				x += 0.15
+			elif kind == 1:
+				_ell(Vector3(x, y + 0.06, cz + 0.02), Vector3(0.04, 0.06, 0.035), cc)
+				_ell(Vector3(x, y + 0.14, cz + 0.02), Vector3(0.035, 0.035, 0.035), cc.lightened(0.2))
+				x += 0.13
+			elif kind == 2:
+				_ell(Vector3(x, y + 0.055, cz + 0.02), Vector3(0.06, 0.055, 0.05), cc)
+				_ell(Vector3(x - 0.04, y + 0.11, cz + 0.02), Vector3(0.02, 0.025, 0.015), cc.darkened(0.1))
+				_ell(Vector3(x + 0.04, y + 0.11, cz + 0.02), Vector3(0.02, 0.025, 0.015), cc.darkened(0.1))
+				x += 0.17
+			elif kind == 3:
+				_box(Vector3(x, y + 0.075, cz + 0.02), Vector3(0.02, 0.15, 0.11), cc, 0.15)
+				_box(Vector3(x + 0.03, y + 0.075, cz + 0.02), Vector3(0.02, 0.15, 0.11), cc.lightened(0.15), -0.1)
+				x += 0.1
+			else:
+				_box(Vector3(x, y + 0.08, cz + 0.05), Vector3(0.14, 0.14, 0.015), gold, 0.0)
+				_box(Vector3(x, y + 0.08, cz + 0.058), Vector3(0.11, 0.11, 0.012), Color(0.1, 0.1, 0.14))
+				_box(Vector3(x + 0.005, y + 0.08, cz + 0.066), Vector3(0.04, 0.05, 0.008), Color(1, 1, 1))
+				x += 0.19
+	_add_dust("Витрина", Vector3(cx, 0.95, cz + 0.145), Vector3(0, 0, 1), Vector2(1.4, 1.6), 30, 15)

@@ -86,6 +86,33 @@ func box(xf: Transform3D, size: Vector3, col: Color) -> void:
 	quad(v000, v010, v110, v100, (bs * Vector3.FORWARD).normalized(), col)
 
 
+## Куб со скошенными рёбрами (фаской): ловит свет на гранях и не выглядит «майнкрафтом».
+func rbox(xf: Transform3D, size: Vector3, col: Color, b: float) -> void:
+	var h: Vector3 = size * 0.5
+	var hi: Vector3 = Vector3(h.x - b, h.y - b, h.z - b)
+	var bs: Basis = xf.basis
+	var dark: Color = col.darkened(0.3)
+	for s in [-1.0, 1.0]:
+		var sg: float = float(s)
+		var cx: Color = col
+		var cy: Color = col if sg > 0.0 else dark
+		quad(xf * Vector3(sg * h.x, -hi.y, -hi.z), xf * Vector3(sg * h.x, hi.y, -hi.z), xf * Vector3(sg * h.x, hi.y, hi.z), xf * Vector3(sg * h.x, -hi.y, hi.z), (bs * Vector3(sg, 0, 0)).normalized(), cx)
+		quad(xf * Vector3(-hi.x, sg * h.y, -hi.z), xf * Vector3(hi.x, sg * h.y, -hi.z), xf * Vector3(hi.x, sg * h.y, hi.z), xf * Vector3(-hi.x, sg * h.y, hi.z), (bs * Vector3(0, sg, 0)).normalized(), cy)
+		quad(xf * Vector3(-hi.x, -hi.y, sg * h.z), xf * Vector3(hi.x, -hi.y, sg * h.z), xf * Vector3(hi.x, hi.y, sg * h.z), xf * Vector3(-hi.x, hi.y, sg * h.z), (bs * Vector3(0, 0, sg)).normalized(), cx)
+	for sa in [-1.0, 1.0]:
+		for sb in [-1.0, 1.0]:
+			var a: float = float(sa)
+			var c: float = float(sb)
+			var ce: Color = col if c > 0.0 else dark
+			# рёбра вдоль Z, Y и X
+			quad(xf * Vector3(a * h.x, c * hi.y, -hi.z), xf * Vector3(a * h.x, c * hi.y, hi.z), xf * Vector3(a * hi.x, c * h.y, hi.z), xf * Vector3(a * hi.x, c * h.y, -hi.z), (bs * Vector3(a, c, 0)).normalized(), ce)
+			quad(xf * Vector3(a * h.x, -hi.y, c * hi.z), xf * Vector3(a * h.x, hi.y, c * hi.z), xf * Vector3(a * hi.x, hi.y, c * h.z), xf * Vector3(a * hi.x, -hi.y, c * h.z), (bs * Vector3(a, 0, c)).normalized(), col)
+			quad(xf * Vector3(-hi.x, a * h.y, c * hi.z), xf * Vector3(hi.x, a * h.y, c * hi.z), xf * Vector3(hi.x, a * hi.y, c * h.z), xf * Vector3(-hi.x, a * hi.y, c * h.z), (bs * Vector3(0, a, c)).normalized(), col if a > 0.0 else dark)
+			for sc in [-1.0, 1.0]:
+				var d: float = float(sc)
+				_tri(xf * Vector3(a * h.x, c * hi.y, d * hi.z), xf * Vector3(a * hi.x, c * h.y, d * hi.z), xf * Vector3(a * hi.x, c * hi.y, d * h.z), (bs * Vector3(a, c, d)).normalized(), (bs * Vector3(a, c, d)).normalized(), (bs * Vector3(a, c, d)).normalized(), col if c > 0.0 else dark)
+
+
 ## Цилиндр/конус вдоль локальной оси Y.
 func cyl(xf: Transform3D, r_bottom: float, r_top: float, height: float, col: Color, seg: int = 10, caps: bool = true) -> void:
 	var hy: float = height * 0.5

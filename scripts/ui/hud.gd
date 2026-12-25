@@ -8,6 +8,7 @@ signal action_pressed
 signal rag_pressed
 signal vacuum_pressed
 signal restart_pressed
+signal menu_pressed
 signal look_moved(relative: Vector2)
 
 const STICK_RADIUS := 85.0
@@ -25,6 +26,7 @@ var hint_on: bool = false
 var hint_angle: float = 0.0
 var hint_dist: float = 0.0
 var hint_label: String = ""
+var washer_text: String = ""
 
 var s_money: int = 0
 var s_level: int = 1
@@ -87,6 +89,10 @@ func _rag_center() -> Vector2:
 func _vac_center() -> Vector2:
 	var s: Vector2 = _vp()
 	return Vector2(s.x - 285.0, s.y - 205.0)
+
+
+func _menu_button_rect() -> Rect2:
+	return Rect2(12.0, 100.0, 120.0, 40.0)
 
 
 func _shop_button_rect() -> Rect2:
@@ -156,6 +162,9 @@ func _touch_down(index: int, p: Vector2) -> void:
 	if _shop_button_rect().has_point(p):
 		shop_open = true
 		_release_touches()
+		return
+	if _menu_button_rect().has_point(p):
+		menu_pressed.emit()
 		return
 	var s: Vector2 = _vp()
 	if p.x < s.x * 0.42:
@@ -294,9 +303,16 @@ func _draw() -> void:
 	var sr: Rect2 = _shop_button_rect()
 	_text(Vector2(sr.position.x, sr.position.y + 31.0), "МАГАЗИН", 22, white, HORIZONTAL_ALIGNMENT_CENTER, sr.size.x)
 
+	var mr: Rect2 = _menu_button_rect()
+	_panel(mr, Color(0.25, 0.25, 0.35, 0.8))
+	_text(Vector2(mr.position.x, mr.position.y + 28.0), "МЕНЮ", 20, white, HORIZONTAL_ALIGNMENT_CENTER, mr.size.x)
+	if washer_text != "":
+		_panel(Rect2(s.x * 0.5 - 150.0, 74.0, 300.0, 36.0), Color(0.1, 0.35, 0.5, 0.75))
+		_text(Vector2(s.x * 0.5 - 150.0, 100.0), washer_text, 20, Color(0.8, 0.95, 1.0), HORIZONTAL_ALIGNMENT_CENTER, 300.0)
+
 	# стрелка к последним предметам
 	if hint_on:
-		var hc: Vector2 = Vector2(s.x * 0.5, 165.0)
+		var hc: Vector2 = Vector2(s.x * 0.5, 185.0)
 		var pts: PackedVector2Array = PackedVector2Array([Vector2(0, -26), Vector2(18, 14), Vector2(0, 6), Vector2(-18, 14)])
 		for i in pts.size():
 			pts[i] = hc + pts[i].rotated(hint_angle)

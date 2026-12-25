@@ -15,13 +15,26 @@ const TYPES: Dictionary = {
 	"cup": {"name": "Стаканчик", "value": 3, "slots": 1},
 	"napkin": {"name": "Бумажная салфетка", "value": 1, "slots": 1},
 	"crumbs": {"name": "Крошки", "value": 2, "slots": 1},
-	"sock": {"name": "Старый носок", "value": 3, "slots": 1},
-	"shirt": {"name": "Брошенная футболка", "value": 6, "slots": 2},
+	"sock": {"name": "Грязный носок", "value": 3, "slots": 1, "laundry": true},
+	"shirt": {"name": "Грязная футболка", "value": 6, "slots": 1, "laundry": true},
+	"hoodie": {"name": "Грязная толстовка", "value": 9, "slots": 1, "laundry": true},
+	"towel": {"name": "Мокрое полотенце", "value": 6, "slots": 1, "laundry": true},
+	"jeans": {"name": "Грязные джинсы", "value": 8, "slots": 1, "laundry": true},
+	"flyer": {"name": "Рекламный листок", "value": 1, "slots": 1},
+	"tproll": {"name": "Пустая втулка", "value": 2, "slots": 1},
 	"chips": {"name": "Пачка из-под чипсов", "value": 3, "slots": 1},
 	"noodles": {"name": "Лапша быстрого приготовления", "value": 6, "slots": 1},
 	"plate": {"name": "Тарелка с остатками", "value": 7, "slots": 1},
 	"moldy": {"name": "Заплесневелый зелёный бургер", "value": 150, "slots": 1},
 }
+
+
+const POOL_FLOOR: Array = [["pizza", 2], ["burger", 2], ["fries", 2], ["can", 4], ["energy", 2], ["bottle", 3], ["cup", 2], ["napkin", 4], ["crumbs", 2], ["chips", 3], ["noodles", 2], ["plate", 1], ["sock", 2], ["shirt", 2], ["hoodie", 1], ["towel", 1]]
+const POOL_DESK: Array = [["can", 3], ["energy", 3], ["cup", 2], ["noodles", 2], ["napkin", 2], ["fries", 2], ["bottle", 2], ["burger", 2], ["chips", 2], ["plate", 1]]
+const POOL_BED: Array = [["shirt", 3], ["sock", 2], ["hoodie", 2], ["chips", 2], ["can", 1], ["pizza", 1], ["jeans", 1]]
+const POOL_TOP: Array = [["can", 3], ["cup", 2], ["napkin", 2], ["energy", 2]]
+const POOL_HALL: Array = [["burger", 2], ["fries", 2], ["can", 3], ["bottle", 2], ["napkin", 3], ["chips", 2], ["flyer", 4], ["pizza", 1]]
+const POOL_BATH: Array = [["towel", 3], ["sock", 2], ["shirt", 2], ["hoodie", 1], ["jeans", 1], ["tproll", 2], ["bottle", 1], ["napkin", 1]]
 
 
 static func create(type_id: String, pos: Vector3, yaw_deg: float, rng: RandomNumberGenerator) -> StaticBody3D:
@@ -56,6 +69,16 @@ static func create(type_id: String, pos: Vector3, yaw_deg: float, rng: RandomNum
 			extent = _noodles(b, rng)
 		"plate":
 			extent = _plate(b, rng)
+		"hoodie":
+			extent = _hoodie(b, rng)
+		"towel":
+			extent = _towel(b, rng)
+		"jeans":
+			extent = _jeans(b, rng)
+		"flyer":
+			extent = _flyer(b, rng)
+		"tproll":
+			extent = _tproll(b, rng)
 		"moldy":
 			extent = _moldy(b, rng)
 		_:
@@ -71,6 +94,7 @@ static func create(type_id: String, pos: Vector3, yaw_deg: float, rng: RandomNum
 	item.slots = int(info["slots"])
 	item.xp_reward = 2 + int(item.value / 2)
 	item.secret = (type_id == "moldy")
+	item.laundry = bool(info.get("laundry", false))
 	item.setup(b.make_instance(MeshBatch.lit_material()), extent, Vector3(0.0, extent.y * 0.5, 0.0))
 	return item
 
@@ -246,3 +270,49 @@ static func _moldy(b, _rng: RandomNumberGenerator) -> Vector3:
 		var a: float = TAU * float(i) / 7.0
 		b.ellipsoid(MeshBatch.T(Vector3(cos(a) * 0.035, 0.1, sin(a) * 0.035)), Vector3(0.022, 0.016, 0.022), Color(0.45, 1.0, 0.3), 6, 4)
 	return Vector3(0.22, 0.14, 0.22)
+
+
+static func _hoodie(b, rng: RandomNumberGenerator) -> Vector3:
+	var pal: Array = [Color(0.25, 0.25, 0.3), Color(0.55, 0.2, 0.55), Color(0.15, 0.35, 0.55), Color(0.6, 0.25, 0.2)]
+	var c: Color = pal[rng.randi() % pal.size()]
+	b.box(MeshBatch.T(Vector3(0, 0.02, 0)), Vector3(0.32, 0.04, 0.38), c)
+	b.box(MeshBatch.T(Vector3(-0.22, 0.02, 0.06), Vector3(0, 0.5, 0)), Vector3(0.28, 0.035, 0.1), c.darkened(0.08))
+	b.box(MeshBatch.T(Vector3(0.22, 0.02, -0.08), Vector3(0, -0.6, 0)), Vector3(0.28, 0.035, 0.1), c.darkened(0.08))
+	b.ellipsoid(MeshBatch.T(Vector3(0, 0.05, -0.2)), Vector3(0.1, 0.05, 0.07), c.lightened(0.1), 7, 4)
+	b.box(MeshBatch.T(Vector3(0, 0.045, 0.05)), Vector3(0.14, 0.012, 0.07), c.darkened(0.2))
+	return Vector3(0.5, 0.09, 0.42)
+
+
+static func _towel(b, rng: RandomNumberGenerator) -> Vector3:
+	var pal: Array = [Color(0.3, 0.6, 0.85), Color(0.9, 0.9, 0.95), Color(0.85, 0.4, 0.5), Color(0.35, 0.75, 0.6)]
+	var c: Color = pal[rng.randi() % pal.size()]
+	b.box(MeshBatch.T(Vector3(0, 0.035, 0), Vector3(0, rng.randf_range(0.0, 1.0), 0)), Vector3(0.4, 0.07, 0.22), c)
+	b.box(MeshBatch.T(Vector3(0, 0.036, 0), Vector3(0, 0.0, 0)), Vector3(0.1, 0.074, 0.222), c.lightened(0.35))
+	b.ellipsoid(MeshBatch.T(Vector3(0.12, 0.08, 0.02)), Vector3(0.09, 0.04, 0.08), c.darkened(0.08), 7, 4)
+	return Vector3(0.44, 0.12, 0.26)
+
+
+static func _jeans(b, _rng: RandomNumberGenerator) -> Vector3:
+	var c: Color = Color(0.2, 0.3, 0.55)
+	b.box(MeshBatch.T(Vector3(-0.06, 0.02, 0.0), Vector3(0, 0.1, 0)), Vector3(0.13, 0.04, 0.42), c)
+	b.box(MeshBatch.T(Vector3(0.08, 0.03, 0.02), Vector3(0, -0.25, 0)), Vector3(0.13, 0.04, 0.42), c.darkened(0.06))
+	b.box(MeshBatch.T(Vector3(0.0, 0.05, -0.2)), Vector3(0.3, 0.05, 0.07), c.lightened(0.08))
+	b.box(MeshBatch.T(Vector3(0.0, 0.078, -0.2)), Vector3(0.05, 0.008, 0.02), Color(0.8, 0.7, 0.3))
+	return Vector3(0.34, 0.1, 0.44)
+
+
+static func _flyer(b, rng: RandomNumberGenerator) -> Vector3:
+	var pal: Array = [Color(0.95, 0.85, 0.2), Color(0.9, 0.3, 0.35), Color(0.3, 0.7, 0.9), Color(0.95, 0.95, 0.9)]
+	for i in 3:
+		var c: Color = pal[rng.randi() % pal.size()]
+		b.box(MeshBatch.T(Vector3(rng.randf_range(-0.05, 0.05), 0.002 + 0.003 * float(i), rng.randf_range(-0.05, 0.05)), Vector3(0, rng.randf_range(0.0, 3.1), 0)), Vector3(0.15, 0.003, 0.21), c)
+	b.box(MeshBatch.T(Vector3(0, 0.012, 0), Vector3(0, 0.4, 0)), Vector3(0.1, 0.002, 0.04), Color(0.1, 0.1, 0.12))
+	return Vector3(0.25, 0.03, 0.27)
+
+
+static func _tproll(b, _rng: RandomNumberGenerator) -> Vector3:
+	var root: Transform3D = Transform3D(Basis(Vector3.BACK, PI * 0.5), Vector3(0, 0.05, 0))
+	b.cyl(root * MeshBatch.T(Vector3.ZERO), 0.05, 0.05, 0.1, Color(0.85, 0.7, 0.5), 10, false)
+	b.cyl(root * MeshBatch.T(Vector3.ZERO), 0.038, 0.038, 0.101, Color(0.55, 0.42, 0.28), 10, false)
+	b.cyl(root * MeshBatch.T(Vector3(0, 0.0505, 0)), 0.05, 0.05, 0.002, Color(0.7, 0.55, 0.38), 10)
+	return Vector3(0.12, 0.11, 0.12)

@@ -7,6 +7,7 @@ var value: int = 1
 var slots: int = 1
 var xp_reward: int = 1
 var secret: bool = false
+var laundry: bool = false
 var collected: bool = false
 
 

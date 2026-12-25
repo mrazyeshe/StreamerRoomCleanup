@@ -1,7 +1,7 @@
 extends Node
 ## Простой проигрыватель звуковых эффектов (пул из 8 каналов).
 
-const NAMES: Array = ["pop", "drop", "swish", "cash", "levelup", "error", "secret"]
+const NAMES: Array = ["pop", "drop", "swish", "cash", "levelup", "error", "secret", "ding"]
 
 var _streams: Dictionary = {}
 var _players: Array = []
@@ -15,6 +15,7 @@ func _ready() -> void:
 			_streams[n] = load(path)
 	for i in 8:
 		var p := AudioStreamPlayer.new()
+		p.bus = "SFX"
 		add_child(p)
 		_players.append(p)
 

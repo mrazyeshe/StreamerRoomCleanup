@@ -1,31 +1,38 @@
 extends Node3D
-## Главный скрипт: собирает комнату, игрока и интерфейс и ведёт игровой цикл
-## «подобрал мусор (2 руки + сумка) -> сдал -> протёр пыль -> получил деньги -> купил улучшения».
+## Игровой цикл: подобрал (2 руки + сумка) -> сдал мусор / загрузил одежду в стиралку
+## -> протёр пыль -> получил деньги -> купил улучшения.
 
-const RoomBuilderScript = preload("res://scripts/world/room_builder.gd")
+const ApartmentScript = preload("res://scripts/world/apartment.gd")
 const PlayerScript = preload("res://scripts/player/player.gd")
 const HudScript = preload("res://scripts/ui/hud.gd")
+const AmbienceScript = preload("res://scripts/core/ambience.gd")
 
 const WIPE_RANGE := 2.2
 const LOOK_SENSITIVITY := 0.0042
 const MOUSE_SENSITIVITY := 0.003
-const ROOM_BONUS_MONEY := 150
-const ROOM_BONUS_XP := 60
+const ROOM_BONUS_MONEY := 200
+const ROOM_BONUS_XP := 80
 const MASK_ALL := 15
 const MASK_DUST := 4
 const HINT_THRESHOLD := 6
-const VAC_TYPES: Array = ["crumbs", "napkin", "fries", "sock", "chips"]
+const VAC_TYPES: Array = ["crumbs", "napkin", "fries", "chips", "flyer"]
 
 var room
 var player
 var hud
 var puff: CPUParticles3D
+var ambience
+var washer_player: AudioStreamPlayer3D = null
 var tool_kind: int = 0
 var room_done: bool = false
 var smoke: bool = false
 var session_time: float = 0.0
 var items_picked: int = 0
 var dust_cleaned: int = 0
+var washer_items: Array = []
+var washer_state: int = 0
+var washer_left: float = 0.0
+var _last_washer_text: String = ""
 var _last_surface = null
 var _last_point: Vector3 = Vector3.ZERO
 var _swish_timer: float = 0.0
@@ -37,17 +44,19 @@ func _ready() -> void:
 	if not smoke:
 		GameState.load_game()
 	GameState.reset_carry()
+	Settings.apply_viewport(get_viewport())
 
-	room = RoomBuilderScript.new()
-	room.name = "Room"
+	room = ApartmentScript.new()
+	room.name = "Apartment"
 	add_child(room)
-	room.build(20261220, randi())
+	room.build(20261220, randi(), GameState.dirt_density())
+	room.apply_quality(Settings.quality)
 
 	player = PlayerScript.new()
 	player.name = "Player"
 	add_child(player)
-	player.position = Vector3(2.0, 0.9, 2.3)
-	player.set_yaw(0.5)
+	player.position = Vector3(1.0, 0.9, 6.0)
+	player.set_yaw(-0.6)
 
 	_build_puff()
 
@@ -60,14 +69,22 @@ func _ready() -> void:
 	hud.vacuum_pressed.connect(_on_vacuum)
 	hud.look_moved.connect(_on_look)
 	hud.restart_pressed.connect(_on_restart)
+	hud.menu_pressed.connect(_on_menu)
 
 	GameState.stats_changed.connect(_refresh_hud)
 	GameState.leveled_up.connect(_on_level_up)
 	for s in room.dust_surfaces:
 		s.finished.connect(_on_dust_finished)
 
+	if not smoke:
+		ambience = AmbienceScript.new()
+		add_child(ambience)
+		ambience.start(room, true)
+		washer_player = ambience.add_machine(room, "res://audio/washer.wav", room.bath.washer_pos + Vector3(0.0, 0.3, 0.4), -3.0, 2.5)
+		washer_player.stop()
+
 	_refresh_hud()
-	hud.toast("В руках помещается 2 предмета. Накопил денег - загляни в МАГАЗИН", 5.0)
+	hud.toast("Мусор - в контейнер в прихожей, грязную одежду - в стиралку в санузле", 6.0)
 
 	if smoke:
 		call_deferred("_run_smoke")
@@ -136,6 +153,7 @@ func _physics_process(delta: float) -> void:
 	var blocked: bool = room_done or hud.shop_open
 	player.move_input = Vector2.ZERO if blocked else hud.move_vec
 	player.speed_mult = GameState.walk_mult()
+	_update_washer(delta)
 	_update_target()
 	_update_hint()
 	var wiping: bool = false
@@ -165,6 +183,13 @@ func _target_collider() -> Object:
 	return hit.get("collider", null)
 
 
+func _washer_payout() -> int:
+	var v: int = 0
+	for e in washer_items:
+		v += int(e["value"]) * GameState.LAUNDRY_MULT
+	return int(round(float(v) * GameState.pay_mult))
+
+
 func _update_target() -> void:
 	var coll = _target_collider()
 	var kind: String = ""
@@ -173,14 +198,32 @@ func _update_target() -> void:
 	if coll != null and coll is Node and coll.has_meta("kind"):
 		kind = String(coll.get_meta("kind"))
 		if kind == "trash":
-			prompt = "%s (+%d $)" % [coll.item_name, coll.value]
+			if coll.laundry:
+				prompt = "%s (в стиралку)" % coll.item_name
+			else:
+				prompt = "%s (+%d $)" % [coll.item_name, coll.value]
 			action = "ВЗЯТЬ"
 		elif kind == "dropoff":
-			if GameState.carry_count() > 0:
-				prompt = "Сдать мусор: +%d $" % GameState.carried_value
+			if GameState.trash_count() > 0:
+				prompt = "Сдать мусор: +%d $" % GameState.trash_value()
 				action = "СДАТЬ"
 			else:
 				prompt = "Контейнер для мусора. Сначала собери что-нибудь"
+		elif kind == "washer":
+			var cap: int = GameState.washer_capacity()
+			if washer_state == 1:
+				prompt = "Идёт стирка: ещё %d с" % int(ceil(washer_left))
+			elif washer_state == 2:
+				prompt = "Забрать чистое бельё: +%d $" % _washer_payout()
+				action = "ЗАБРАТЬ"
+			elif GameState.laundry_count() > 0 and washer_items.size() < cap:
+				prompt = "Загрузить одежду (в барабане %d/%d)" % [washer_items.size(), cap]
+				action = "ЗАГРУЗИТЬ"
+			elif washer_items.size() > 0:
+				prompt = "Запустить стирку (%d с), загружено %d" % [int(GameState.wash_seconds()), washer_items.size()]
+				action = "ЗАПУСК"
+			else:
+				prompt = "Стиральная машина. Принеси грязную одежду"
 		elif kind == "dust":
 			var surf = coll.get_meta("surface")
 			if tool_kind != 0:
@@ -193,31 +236,34 @@ func _update_target() -> void:
 	hud.tool_kind = tool_kind
 
 
-## Когда осталось мало работы, показываем стрелку к ближайшему мусору или пыли.
+## Когда осталось мало работы, показываем стрелку к ближайшему мусору, пыли или стиралке.
 func _update_hint() -> void:
-	var trash: Array = get_tree().get_nodes_in_group("trash")
-	var dust_left: Array = []
+	var pool: Array = []
+	for n in get_tree().get_nodes_in_group("trash"):
+		pool.append(n.global_position)
 	for s in room.dust_surfaces:
 		if not s.done:
-			dust_left.append(s)
-	var total_left: int = trash.size() + dust_left.size()
+			pool.append(s.global_position)
+	var washer_pending: bool = washer_items.size() > 0 or washer_state != 0
+	if washer_pending or GameState.laundry_count() > 0:
+		pool.append(room.bath.washer_pos)
+	var total_left: int = pool.size()
 	if room_done or total_left == 0 or total_left > HINT_THRESHOLD or hud.shop_open:
 		hud.hint_on = false
 		return
 	var from: Vector3 = player.global_position
-	var best: Vector3 = Vector3.ZERO
+	var best: Vector3 = from
 	var best_d: float = 99999.0
-	var pool: Array = trash if trash.size() > 0 else dust_left
-	for n in pool:
-		var d: float = from.distance_to(n.global_position)
+	for pos in pool:
+		var d: float = from.distance_to(pos)
 		if d < best_d:
 			best_d = d
-			best = n.global_position
+			best = pos
 	var local: Vector3 = player.global_transform.basis.inverse() * (best - from)
 	hud.hint_on = true
 	hud.hint_angle = atan2(local.x, -local.z)
 	hud.hint_dist = best_d
-	hud.hint_label = "Мусор: %d" % trash.size() if trash.size() > 0 else "Пыль: %d" % dust_left.size()
+	hud.hint_label = "Осталось: %d" % total_left
 
 
 func _do_wipe(radius: float, strength: float) -> bool:
@@ -263,7 +309,7 @@ func _vacuum_pull() -> bool:
 		if to.normalized().dot(fwd) < 0.82:
 			continue
 		item.collect(origin + fwd * 0.4 + Vector3(0.0, -0.3, 0.0))
-		GameState.add_money(int(round(float(item.value) * 0.7)))
+		GameState.add_job_money(int(round(float(item.value) * 0.7)))
 		GameState.add_xp(item.xp_reward)
 		GameState.lifetime_items += 1
 		items_picked += 1
@@ -288,6 +334,8 @@ func _on_action() -> void:
 		_pickup(coll)
 	elif kind == "dropoff":
 		_deliver()
+	elif kind == "washer":
+		_washer_action()
 	elif kind == "dust" and tool_kind == 0:
 		hud.toast("Возьми тряпку (кнопка справа) и води прицелом по пыли")
 
@@ -320,7 +368,7 @@ func _on_vacuum() -> void:
 func _pickup(item) -> void:
 	if item.collected:
 		return
-	if not GameState.try_pick(item.type_id, item.item_name, item.value, item.xp_reward):
+	if not GameState.try_pick(item.type_id, item.item_name, item.value, item.xp_reward, item.laundry):
 		hud.toast("Руки заняты! Сдай мусор в контейнер (или купи мешок в магазине)")
 		Sfx.play("error", -4.0)
 		return
@@ -336,10 +384,13 @@ func _pickup(item) -> void:
 
 
 func _deliver() -> void:
-	if GameState.carry_count() == 0:
-		hud.toast("Руки пусты")
+	if GameState.trash_count() == 0:
+		if GameState.laundry_count() > 0:
+			hud.toast("Одежду нужно стирать: неси её в санузел, в стиралку")
+		else:
+			hud.toast("Руки пусты")
 		return
-	var r: Dictionary = GameState.deliver_all()
+	var r: Dictionary = GameState.deliver_trash()
 	Sfx.play("drop")
 	Sfx.play("cash", -2.0)
 	hud.toast("Сдано: %d шт.  +%d $  +%d XP" % [r["count"], r["money"], r["xp"]])
@@ -348,13 +399,79 @@ func _deliver() -> void:
 	_check_complete()
 
 
+# ---------- стиральная машина ----------
+
+func _washer_action() -> void:
+	if washer_state == 1:
+		hud.toast("Идёт стирка, подожди ещё %d с" % int(ceil(washer_left)))
+		return
+	if washer_state == 2:
+		var pay: int = _washer_payout()
+		var xp_sum: int = 0
+		for e in washer_items:
+			xp_sum += int(e["xp"]) * 2
+		GameState.add_money(pay)
+		GameState.add_xp(xp_sum)
+		washer_items.clear()
+		washer_state = 0
+		Sfx.play("cash")
+		hud.toast("Чистое бельё: +%d $  +%d XP" % [pay, xp_sum])
+		if not smoke:
+			GameState.save_game()
+		_refresh_hud()
+		_check_complete()
+		return
+	var cap: int = GameState.washer_capacity()
+	if GameState.laundry_count() > 0 and washer_items.size() < cap:
+		var moved: Array = GameState.take_laundry(cap - washer_items.size())
+		washer_items.append_array(moved)
+		Sfx.play("pop", -2.0, 0.8)
+		hud.toast("Загружено: %d (в барабане %d/%d)" % [moved.size(), washer_items.size(), cap])
+		_refresh_hud()
+		return
+	if washer_items.size() > 0:
+		washer_state = 1
+		washer_left = GameState.wash_seconds()
+		if washer_player != null:
+			washer_player.play()
+		Sfx.play("pop", -2.0, 0.6)
+		hud.toast("Стирка пошла: %d с. Пока займись уборкой!" % int(washer_left))
+		return
+	hud.toast("Принеси грязную одежду из комнат и прихожей")
+
+
+func _update_washer(delta: float) -> void:
+	var txt: String = "СТИРАЛКА"
+	var htxt: String = ""
+	if washer_state == 1:
+		washer_left -= delta
+		room.bath.washer_drum.rotation.z += delta * 9.0
+		txt = "Стирка: %d с" % int(ceil(maxf(washer_left, 0.0)))
+		htxt = "Стирка: %d с" % int(ceil(maxf(washer_left, 0.0)))
+		if washer_left <= 0.0:
+			washer_state = 2
+			if washer_player != null:
+				washer_player.stop()
+			Sfx.play("ding")
+			hud.toast("Стирка закончена! Забери бельё из стиралки", 4.0)
+	elif washer_state == 2:
+		txt = "ГОТОВО!"
+		htxt = "Бельё готово - забери в санузле"
+	elif washer_items.size() > 0:
+		txt = "В барабане: %d" % washer_items.size()
+	if txt != _last_washer_text:
+		_last_washer_text = txt
+		room.bath.washer_label.text = txt
+	hud.washer_text = htxt
+
+
 func _on_dust_finished(surf) -> void:
 	dust_cleaned += 1
 	GameState.lifetime_dust += 1
-	GameState.add_money(surf.money_reward)
+	GameState.add_job_money(surf.money_reward)
 	GameState.add_xp(surf.xp_reward)
 	Sfx.play("cash", -6.0, 1.3)
-	hud.toast("%s чисто!  +%d $" % [surf.surface_name, surf.money_reward])
+	hud.toast("%s чисто!  +%d $" % [surf.surface_name, int(round(float(surf.money_reward) * GameState.pay_mult))])
 	_refresh_hud()
 	_check_complete()
 
@@ -396,9 +513,11 @@ func _check_complete() -> void:
 		return
 	if _trash_left() > 0 or _dust_done_count() < room.dust_surfaces.size() or GameState.carry_count() > 0:
 		return
+	if washer_items.size() > 0 or washer_state != 0:
+		return
 	room_done = true
 	GameState.lifetime_rooms += 1
-	GameState.add_money(ROOM_BONUS_MONEY)
+	GameState.add_job_money(ROOM_BONUS_MONEY)
 	GameState.add_xp(ROOM_BONUS_XP)
 	if not smoke:
 		GameState.save_game()
@@ -406,17 +525,23 @@ func _check_complete() -> void:
 	var secs: int = int(session_time)
 	var lines := PackedStringArray()
 	lines.append("ЗАКАЗ ВЫПОЛНЕН")
+	lines.append("Заказ: %s  (x%.2f)" % [GameState.DIRT_NAMES[GameState.dirt_level], GameState.pay_mult])
 	lines.append("Время: %d:%02d" % [secs / 60, secs % 60])
-	lines.append("Мусора убрано: %d" % items_picked)
+	lines.append("Предметов убрано: %d" % items_picked)
 	lines.append("Поверхностей очищено: %d" % dust_cleaned)
-	lines.append("Бонус: +%d $  +%d XP" % [ROOM_BONUS_MONEY, ROOM_BONUS_XP])
-	lines.append("Всего денег: %d $" % GameState.money)
+	lines.append("Бонус: +%d $  +%d XP" % [int(round(float(ROOM_BONUS_MONEY) * GameState.pay_mult)), ROOM_BONUS_XP])
 	hud.show_summary(lines)
 	_refresh_hud()
 
 
 func _on_restart() -> void:
 	get_tree().reload_current_scene()
+
+
+func _on_menu() -> void:
+	if not smoke:
+		GameState.save_game()
+	get_tree().change_scene_to_file("res://scenes/menu.tscn")
 
 
 func _notification(what: int) -> void:
@@ -426,6 +551,17 @@ func _notification(what: int) -> void:
 
 
 # ---------- автотест логики (запускается в GitHub Actions, не в игре) ----------
+
+func _smoke_wash() -> void:
+	_washer_action()
+	if washer_items.size() > 0 and washer_state == 0:
+		_washer_action()
+	if washer_state == 1:
+		washer_left = 0.0
+		_update_washer(0.1)
+	if washer_state == 2:
+		_washer_action()
+
 
 func _run_smoke() -> void:
 	await get_tree().process_frame
@@ -443,19 +579,26 @@ func _run_smoke() -> void:
 		if problem != "":
 			ok = false
 			print("SMOKE_FAIL buy ", u["id"], ": ", problem)
-	if GameState.carry_capacity() != 22:
+	if GameState.carry_capacity() != 22 or GameState.washer_capacity() != 10 or GameState.wash_seconds() != 25.0:
 		ok = false
-		print("SMOKE_FAIL capacity ", GameState.carry_capacity())
+		print("SMOKE_FAIL capacities ", GameState.carry_capacity(), " ", GameState.washer_capacity())
 
 	var trash_total: int = _trash_left()
+	var laundry_items: int = 0
+	for item in get_tree().get_nodes_in_group("trash"):
+		if item.laundry:
+			laundry_items += 1
 	for item in get_tree().get_nodes_in_group("trash"):
 		if GameState.carry_free() < 1:
 			_deliver()
+			_smoke_wash()
 		_pickup(item)
 	_deliver()
-	if _trash_left() != 0:
+	_smoke_wash()
+	_smoke_wash()
+	if _trash_left() != 0 or GameState.carry_count() != 0:
 		ok = false
-		print("SMOKE_FAIL trash left: ", _trash_left())
+		print("SMOKE_FAIL trash left: ", _trash_left(), " carried ", GameState.carry_count())
 	for s in room.dust_surfaces:
 		s.erase_at_world(s.global_position, 99.0, 1.0)
 	await get_tree().process_frame
@@ -466,7 +609,7 @@ func _run_smoke() -> void:
 	if not room_done:
 		ok = false
 		print("SMOKE_FAIL room not completed")
-	print("SMOKE_STATS trash=", trash_total, " dust=", room.dust_surfaces.size(), " money=", GameState.money, " level=", GameState.level)
+	print("SMOKE_STATS trash=", trash_total, " laundry=", laundry_items, " dust=", room.dust_surfaces.size(), " money=", GameState.money, " level=", GameState.level)
 	if ok:
 		print("SMOKE_OK")
 	get_tree().quit(0 if ok else 1)

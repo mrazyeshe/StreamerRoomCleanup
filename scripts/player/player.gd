@@ -4,7 +4,7 @@ extends CharacterBody3D
 const WALK_SPEED := 3.1
 const GRAVITY := 18.0
 const FALL_LIMIT := -4.0
-const RESPAWN_POSITION := Vector3(2.0, 0.9, 2.3)
+const RESPAWN_POSITION := Vector3(1.0, 0.9, 6.0)
 const EYE_HEIGHT := 0.62
 
 var move_input: Vector2 = Vector2.ZERO
@@ -122,7 +122,7 @@ func _physics_process(delta: float) -> void:
 	else:
 		camera.position.y = lerpf(camera.position.y, EYE_HEIGHT, minf(1.0, delta * 8.0))
 
-	if global_position.y < FALL_LIMIT or absf(global_position.x) > 5.0 or absf(global_position.z) > 5.0:
+	if global_position.y < FALL_LIMIT or global_position.x < -8.2 or global_position.x > 5.0 or global_position.z < -5.0 or global_position.z > 8.0:
 		global_position = RESPAWN_POSITION
 		velocity = Vector3.ZERO
 
